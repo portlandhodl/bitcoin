@@ -8,6 +8,8 @@
 # f6ec72bce4835a4b881a759c464c34c1aeb6d7a8, where it is licensed under CC0-1.0 OR MIT.
 # It needs Python 3.11 or later.
 #
+# mypy: ignore-errors
+#
 # WARNING: test-only code. It is slow and does not protect keys or signing state.
 
 # SHRINCS implementation

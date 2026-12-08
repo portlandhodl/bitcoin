@@ -131,6 +131,12 @@ inline constexpr script_verify_flags STANDARD_SCRIPT_VERIFY_FLAGS{MANDATORY_SCRI
                                                              SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE};
 
 /** For convenience, standard but not mandatory verify flags. */
+/**
+ * Script verification flags of the Pay-to-Merkle-Root rules. They are consensus rules of
+ * the networks that deploy P2MR, and are added to the standard flags there.
+ */
+inline constexpr script_verify_flags P2MR_SCRIPT_VERIFY_FLAGS{SCRIPT_VERIFY_P2MR};
+
 inline constexpr script_verify_flags STANDARD_NOT_MANDATORY_VERIFY_FLAGS{STANDARD_SCRIPT_VERIFY_FLAGS & ~MANDATORY_SCRIPT_VERIFY_FLAGS};
 
 /** Used as the flags parameter to sequence and nLocktime checks in non-consensus code. */

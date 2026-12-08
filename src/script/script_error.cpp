@@ -113,6 +113,10 @@ std::string ScriptErrorString(const ScriptError serror)
             return "OP_IF/NOTIF argument must be minimal in tapscript";
         case SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY:
             return "Empty public key in tapscript";
+        case SCRIPT_ERR_P2MR_CONTROL_BIT:
+            return "The lowest bit of the first byte of a P2MR control block must be set";
+        case SCRIPT_ERR_DISCOURAGE_P2MR_DEPTH_ZERO:
+            return "P2MR script trees of a single leaf are reserved for soft-fork upgrades";
         case SCRIPT_ERR_OP_CODESEPARATOR:
             return "Using OP_CODESEPARATOR in non-witness script";
         case SCRIPT_ERR_SIG_FINDANDDELETE:

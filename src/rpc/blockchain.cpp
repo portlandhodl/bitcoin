@@ -4,8 +4,8 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <rpc/blockchain.h>
-#include <rpc/register.h> // IWYU pragma: associated
 
+#include <addresstype.h>
 #include <arith_uint256.h>
 #include <blockfilter.h>
 #include <chain.h>
@@ -43,13 +43,14 @@
 #include <protocol.h>
 #include <rpc/protocol.h>
 #include <rpc/rawtransaction_util.h>
+#include <rpc/register.h> // IWYU pragma: associated
 #include <rpc/request.h>
 #include <rpc/server.h>
 #include <rpc/server_util.h>
 #include <rpc/util.h>
 #include <script/descriptor.h>
-#include <script/p2mr.h>
 #include <script/interpreter.h>
+#include <script/p2mr.h>
 #include <script/script.h>
 #include <script/signingprovider.h>
 #include <serialize.h>

@@ -5,6 +5,7 @@
 #include <script/p2mr.h>
 
 #include <crypto/sha256.h>
+#include <primitives/transaction.h>
 #include <script/interpreter.h>
 #include <uint256.h>
 

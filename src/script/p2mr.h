@@ -5,11 +5,13 @@
 #ifndef BITCOIN_SCRIPT_P2MR_H
 #define BITCOIN_SCRIPT_P2MR_H
 
-#include <primitives/transaction.h>
 #include <script/script.h>
 
 #include <array>
 #include <span>
+
+class COutPoint;
+class CTransaction;
 
 /**
  * The P2MR Tripwire.

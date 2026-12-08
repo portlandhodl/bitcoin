@@ -108,6 +108,10 @@ class SignetBasicTest(BitcoinTestFramework):
         self.nodes[0].assert_start_raises_init_error(extra_args=["-signetchallenge=abc"], expected_msg="Error: -signetchallenge must be hex, not 'abc'.")
         self.nodes[0].assert_start_raises_init_error(extra_args=["-signetchallenge=abc"] * 2, expected_msg="Error: -signetchallenge cannot be multiple values.")
 
+        self.log.info("Test that -signetblocktime needs a custom signet and a value that divides two weeks")
+        self.nodes[0].assert_start_raises_init_error(extra_args=["-signetblocktime=150"], expected_msg="Error: -signetblocktime needs a custom signet: set -signetchallenge.")
+        self.nodes[0].assert_start_raises_init_error(extra_args=["-signetchallenge=51", "-signetblocktime=11"], expected_msg="Error: -signetblocktime must be a number of seconds that divides two weeks, not '11'.")
+
 
 if __name__ == '__main__':
     SignetBasicTest(__file__).main()

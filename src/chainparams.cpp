@@ -120,6 +120,17 @@ void ReadSigNetArgs(const ArgsManager& args, CChainParams::SigNetOptions& option
         }
         options.challenge.emplace(*val);
     }
+    if (const auto value{args.GetIntArg("-signetblocktime")}) {
+        if (!args.IsArgSet("-signetchallenge")) {
+            throw std::runtime_error("-signetblocktime needs a custom signet: set -signetchallenge.");
+        }
+        // The retarget period stays two weeks, and has to be a whole number of blocks.
+        constexpr int64_t TIMESPAN{14 * 24 * 60 * 60};
+        if (*value <= 0 || *value > TIMESPAN || TIMESPAN % *value != 0) {
+            throw std::runtime_error(strprintf("-signetblocktime must be a number of seconds that divides two weeks, not '%d'.", *value));
+        }
+        options.pow_target_spacing = *value;
+    }
     HandleDeploymentArgs(args, options.dep_opts);
 }
 

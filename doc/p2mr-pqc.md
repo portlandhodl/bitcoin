@@ -186,6 +186,8 @@ height on every node of the network:
     signet=1
     [signet]
     signetchallenge=<your challenge script, hex>
+    # Optional: a block every 150 seconds instead of every ten minutes.
+    signetblocktime=150
     testactivationheight=p2mr@1
 
 All nodes of the network must use the same height, and a node without this branch

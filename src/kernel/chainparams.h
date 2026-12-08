@@ -150,6 +150,8 @@ public:
         DeploymentOptions dep_opts{};
         std::optional<std::vector<uint8_t>> challenge{};
         std::optional<std::vector<std::string>> seeds{};
+        //! Target block interval in seconds, if it is not ten minutes.
+        std::optional<int64_t> pow_target_spacing{};
     };
 
     /**

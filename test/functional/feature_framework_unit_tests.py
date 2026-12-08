@@ -25,6 +25,7 @@ TEST_FRAMEWORK_MODULES = [
     "key",
     "messages",
     "crypto.muhash",
+    "crypto.p521",
     "crypto.poly1305",
     "crypto.ripemd160",
     "crypto.secp256k1",

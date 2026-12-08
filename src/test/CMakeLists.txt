@@ -76,6 +76,7 @@ add_executable(test_bitcoin
   node_init_tests.cpp
   node_warnings_tests.cpp
   orphanage_tests.cpp
+  p521_tests.cpp
   pcp_tests.cpp
   peerman_tests.cpp
   pmt_tests.cpp
@@ -150,6 +151,7 @@ target_json_data_sources(test_bitcoin
   data/blockfilters.json
   data/key_io_invalid.json
   data/key_io_valid.json
+  data/p521_schnorr_vectors.json
   data/script_tests.json
   data/shrincs_vectors.json
   data/sighash.json

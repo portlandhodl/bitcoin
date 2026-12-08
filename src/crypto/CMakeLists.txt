@@ -11,6 +11,7 @@ add_library(bitcoin_crypto STATIC EXCLUDE_FROM_ALL
   hmac_sha256.cpp
   hmac_sha512.cpp
   muhash.cpp
+  p521.cpp
   poly1305.cpp
   ripemd160.cpp
   sha1.cpp

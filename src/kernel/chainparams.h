@@ -139,6 +139,8 @@ public:
     struct DeploymentOptions {
         std::unordered_map<Consensus::DeploymentPos, VersionBitsParameters> version_bits_parameters{};
         std::unordered_map<Consensus::BuriedDeployment, int> activation_heights{};
+        //! The P-521 public key of the P2MR Tripwire, in place of the one that nobody has a secret key for.
+        std::optional<std::vector<uint8_t>> p2mr_tripwire_key{};
     };
 
     /**

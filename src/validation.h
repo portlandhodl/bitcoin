@@ -1422,6 +1422,9 @@ bool IsBIP30Repeat(const CBlockIndex& block_index);
 bool IsBIP30Unspendable(const uint256& block_hash, int block_height);
 
 // Returns the script flags which should be checked for a given block
+/** Whether the P2MR Tripwire was tripped by a block of the chain that this view is the UTXO set of. */
+bool IsP2MRTripwireTripped(const CCoinsViewCache& view);
+
 script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const ChainstateManager& chainman);
 
 #endif // BITCOIN_VALIDATION_H

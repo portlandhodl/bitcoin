@@ -28,6 +28,7 @@
 #include <interfaces/mining.h>
 #include <interfaces/types.h>
 #include <kernel/coinstats.h>
+#include <key_io.h>
 #include <logging/timer.h>
 #include <net.h>
 #include <net_processing.h>
@@ -47,6 +48,7 @@
 #include <rpc/server_util.h>
 #include <rpc/util.h>
 #include <script/descriptor.h>
+#include <script/p2mr.h>
 #include <script/interpreter.h>
 #include <script/script.h>
 #include <script/signingprovider.h>
@@ -1592,6 +1594,45 @@ RPCMethod getdeploymentinfo()
             }
             deploymentinfo.pushKV("deployments", DeploymentInfo(blockindex, chainman));
             return deploymentinfo;
+        },
+    };
+}
+
+static RPCMethod getp2mrtripwireinfo()
+{
+    return RPCMethod{"getp2mrtripwireinfo",
+        "Returns the state of the P2MR Tripwire.\n"
+        "The block that spends an output with the Tripwire script, once P2MR is active,\n"
+        "disables the ECC (P-521) leaf version of P2MR in every later block.",
+        {},
+        RPCResult{
+            RPCResult::Type::OBJ, "", "", {
+                {RPCResult::Type::BOOL, "active", "whether the P2MR rules are active for the next block"},
+                {RPCResult::Type::STR_HEX, "scriptPubKey", "the Tripwire script"},
+                {RPCResult::Type::STR, "address", "the address of the Tripwire script"},
+                {RPCResult::Type::BOOL, "tripped", "whether the Tripwire was tripped"},
+                {RPCResult::Type::NUM, "height", /*optional=*/true, "the height of the block that tripped the Tripwire"},
+            }
+        },
+        RPCExamples{ HelpExampleCli("getp2mrtripwireinfo", "") + HelpExampleRpc("getp2mrtripwireinfo", "") },
+        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
+        {
+            ChainstateManager& chainman = EnsureAnyChainman(request.context);
+            LOCK(cs_main);
+            Chainstate& active_chainstate = chainman.ActiveChainstate();
+            const auto& script_bytes{chainman.GetConsensus().p2mr_tripwire_script};
+            const CScript script{script_bytes.begin(), script_bytes.end()};
+
+            UniValue info(UniValue::VOBJ);
+            info.pushKV("active", DeploymentActiveAfter(active_chainstate.m_chain.Tip(), chainman, Consensus::DEPLOYMENT_P2MR));
+            info.pushKV("scriptPubKey", HexStr(script));
+            CTxDestination dest;
+            ExtractDestination(script, dest);
+            info.pushKV("address", EncodeDestination(dest));
+            const Coin& marker{active_chainstate.CoinsTip().AccessCoin(GetP2MRTripwireMarker())};
+            info.pushKV("tripped", !marker.IsSpent());
+            if (!marker.IsSpent()) info.pushKV("height", marker.nHeight);
+            return info;
         },
     };
 }
@@ -3680,6 +3721,7 @@ void RegisterBlockchainRPCCommands(CRPCTable& t)
         {"blockchain", &getchaintips},
         {"blockchain", &getdifficulty},
         {"blockchain", &getdeploymentinfo},
+        {"blockchain", &getp2mrtripwireinfo},
         {"blockchain", &gettxout},
         {"blockchain", &gettxoutsetinfo},
         {"blockchain", &pruneblockchain},

@@ -125,6 +125,8 @@ std::string ScriptErrorString(const ScriptError serror)
             return "Invalid SHRINCS signature";
         case SCRIPT_ERR_P521_SIG:
             return "Invalid P-521 Schnorr signature";
+        case SCRIPT_ERR_P2MR_ECC_DISABLED:
+            return "The ECC leaf version of P2MR is disabled";
         case SCRIPT_ERR_OP_CODESEPARATOR:
             return "Using OP_CODESEPARATOR in non-witness script";
         case SCRIPT_ERR_SIG_FINDANDDELETE:

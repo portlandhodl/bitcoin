@@ -75,6 +75,7 @@ add_library(bitcoin_consensus STATIC EXCLUDE_FROM_ALL
   primitives/transaction.cpp
   pubkey.cpp
   script/interpreter.cpp
+  script/p2mr.cpp
   script/script.cpp
   script/script_error.cpp
   uint256.cpp

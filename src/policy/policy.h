@@ -139,7 +139,7 @@ static constexpr unsigned int MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE{133};
  * Script verification flags of the Pay-to-Merkle-Root rules. They are consensus rules of
  * the networks that deploy P2MR, and are added to the standard flags there.
  */
-inline constexpr script_verify_flags P2MR_SCRIPT_VERIFY_FLAGS{SCRIPT_VERIFY_P2MR};
+inline constexpr script_verify_flags P2MR_SCRIPT_VERIFY_FLAGS{SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_P2MR_ECC_DISABLED};
 
 inline constexpr script_verify_flags STANDARD_NOT_MANDATORY_VERIFY_FLAGS{STANDARD_SCRIPT_VERIFY_FLAGS & ~MANDATORY_SCRIPT_VERIFY_FLAGS};
 

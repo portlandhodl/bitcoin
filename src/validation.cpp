@@ -40,6 +40,7 @@
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <random.h>
+#include <script/p2mr.h>
 #include <script/script.h>
 #include <script/sigcache.h>
 #include <signet.h>
@@ -1136,7 +1137,10 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
     // The P2MR rules are not part of the standard flags, as they are not deployed on
     // every network. Where they are not active, spends of witness v2 outputs are rejected
     // by SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM.
-    const script_verify_flags scriptVerifyFlags{STANDARD_SCRIPT_VERIFY_FLAGS | (GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman) & P2MR_SCRIPT_VERIFY_FLAGS)};
+    script_verify_flags scriptVerifyFlags{STANDARD_SCRIPT_VERIFY_FLAGS | (GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman) & P2MR_SCRIPT_VERIFY_FLAGS)};
+    if ((scriptVerifyFlags & SCRIPT_VERIFY_P2MR) && IsP2MRTripwireTripped(m_active_chainstate.CoinsTip())) {
+        scriptVerifyFlags |= SCRIPT_VERIFY_P2MR_ECC_DISABLED;
+    }
 
     // Check input scripts and signatures.
     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
@@ -1176,6 +1180,9 @@ bool MemPoolAccept::ConsensusScriptChecks(Workspace& ws)
     // invalid blocks (using TestBlockValidity), however allowing such
     // transactions into the mempool can be exploited as a DoS attack.
     script_verify_flags currentBlockScriptVerifyFlags{GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman)};
+    if ((currentBlockScriptVerifyFlags & SCRIPT_VERIFY_P2MR) && IsP2MRTripwireTripped(m_active_chainstate.CoinsTip())) {
+        currentBlockScriptVerifyFlags |= SCRIPT_VERIFY_P2MR_ECC_DISABLED;
+    }
     if (!CheckInputsFromMempoolAndCache(tx, state, m_view, m_pool, currentBlockScriptVerifyFlags,
                                         ws.m_precomputed_txdata, m_active_chainstate.CoinsTip(), GetValidationCache())) {
         LogError("BUG! PLEASE REPORT THIS! CheckInputScripts failed against latest-block but not STANDARD flags %s, %s", hash.ToString(), state.ToString());
@@ -2243,10 +2250,20 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
         }
     }
 
+    // If this block tripped the P2MR Tripwire, undo that.
+    if (const Coin& marker{view.AccessCoin(GetP2MRTripwireMarker())}; !marker.IsSpent() && marker.nHeight == static_cast<uint32_t>(pindex->nHeight)) {
+        view.SpendCoin(GetP2MRTripwireMarker());
+    }
+
     // move best block pointer to prevout block
     view.SetBestBlock(pindex->pprev->GetBlockHash());
 
     return fClean ? DISCONNECT_OK : DISCONNECT_UNCLEAN;
+}
+
+bool IsP2MRTripwireTripped(const CCoinsViewCache& view)
+{
+    return view.HaveCoin(GetP2MRTripwireMarker());
 }
 
 script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const ChainstateManager& chainman)
@@ -2491,6 +2508,15 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     // Get the script flags for this block
     script_verify_flags flags{GetBlockScriptFlags(*pindex, m_chainman)};
 
+    // The P2MR Tripwire: the block that spends an output with the Tripwire script
+    // disables the ECC leaf version of P2MR in every block after it. That block
+    // records it in the UTXO set, as a coin that nothing can spend.
+    const bool p2mr_active{(flags & SCRIPT_VERIFY_P2MR) != 0};
+    const CScript tripwire_script{params.GetConsensus().p2mr_tripwire_script.begin(), params.GetConsensus().p2mr_tripwire_script.end()};
+    const bool tripwire_tripped{p2mr_active && IsP2MRTripwireTripped(view)};
+    bool trips_tripwire{false};
+    if (tripwire_tripped) flags |= SCRIPT_VERIFY_P2MR_ECC_DISABLED;
+
     const auto time_2{SteadyClock::now()};
     m_chainman.time_forks += time_2 - time_1;
     LogDebug(BCLog::BENCH, "    - Fork checks: %.2fms [%.2fs (%.2fms/blk)]\n",
@@ -2599,11 +2625,26 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
             }
         }
 
+        if (p2mr_active && !tripwire_tripped && !trips_tripwire && !tx.IsCoinBase()) {
+            for (const CTxIn& txin : tx.vin) {
+                if (view.AccessCoin(txin.prevout).out.scriptPubKey == tripwire_script) {
+                    trips_tripwire = true;
+                    break;
+                }
+            }
+        }
+
         CTxUndo undoDummy;
         if (i > 0) {
             blockundo.vtxundo.emplace_back();
         }
         UpdateCoins(tx, view, i == 0 ? undoDummy : blockundo.vtxundo.back(), pindex->nHeight);
+    }
+    if (trips_tripwire && state.IsValid()) {
+        view.AddCoin(GetP2MRTripwireMarker(), Coin{CTxOut{0, CScript{} << OP_FALSE}, pindex->nHeight, /*fCoinBaseIn=*/false}, /*possible_overwrite=*/false);
+        if (!fJustCheck) {
+            LogInfo("The P2MR Tripwire is tripped by block %s at height %d: the ECC leaf version of P2MR is disabled in later blocks", block_hash.ToString(), pindex->nHeight);
+        }
     }
     const auto time_3{SteadyClock::now()};
     m_chainman.time_connect += time_3 - time_2;
@@ -3089,6 +3130,17 @@ bool Chainstate::ConnectTip(
     if (m_mempool) {
         txs_removed_for_block = m_mempool->removeForBlock(block_to_connect->vtx);
         disconnectpool.removeForBlock(block_to_connect->vtx);
+        // If this block tripped the P2MR Tripwire, transactions that spend through
+        // the ECC leaf version of P2MR are no longer valid in a block.
+        if (const Coin& marker{CoinsTip().AccessCoin(GetP2MRTripwireMarker())}; !marker.IsSpent() && marker.nHeight == static_cast<uint32_t>(pindexNew->nHeight)) {
+            std::vector<CTransactionRef> ecc_spends;
+            for (const CTxMemPoolEntry& entry : m_mempool->entryAll()) {
+                if (MaySpendP2MREccLeaf(entry.GetTx())) ecc_spends.push_back(entry.GetSharedTx());
+            }
+            for (const CTransactionRef& tx : ecc_spends) {
+                m_mempool->removeRecursive(*tx, MemPoolRemovalReason::CONFLICT);
+            }
+        }
     }
     // Update m_chain & related variables.
     m_chain.SetTip(*pindexNew);

@@ -114,6 +114,10 @@ struct Params {
      * versions become active. They are not deployed on any network by default: set the
      * height with -testactivationheight=p2mr@<height>, for example on a custom signet. */
     int P2MRHeight{std::numeric_limits<int>::max()};
+    /** The scriptPubKey of the P2MR Tripwire. Once P2MR is active, the block that
+     * spends an output with this script disables the ECC leaf version of P2MR in
+     * every later block. See script/p2mr.h. */
+    std::vector<uint8_t> p2mr_tripwire_script;
     /** Don't warn about unknown BIP 9 activations below this height.
      * This prevents us from warning about the CSV, segwit and taproot activations. */
     int MinBIP9WarningHeight;

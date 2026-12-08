@@ -150,6 +150,10 @@ enum class script_verify_flag_name : uint8_t {
     // program, and the script leaf versions defined for them.
     SCRIPT_VERIFY_P2MR,
 
+    // Fail every spend through the ECC leaf version of P2MR. This is the rule
+    // of the blocks that follow the tripping of the P2MR Tripwire.
+    SCRIPT_VERIFY_P2MR_ECC_DISABLED,
+
     // Constants to point to the highest flag in use. Add new flags above this line.
     //
     SCRIPT_VERIFY_END_MARKER

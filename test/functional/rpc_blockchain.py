@@ -95,6 +95,7 @@ class BlockchainTest(BitcoinTestFramework):
         self._test_gettxout()
         self._test_getblockheader()
         self._test_getdifficulty()
+        self._test_getp2mrtripwireinfo()
         self._test_getnetworkhashps()
         self._test_stopatheight()
         self._test_waitforblock() # also tests waitfornewblock
@@ -477,6 +478,15 @@ class BlockchainTest(BitcoinTestFramework):
 
         assert 'previousblockhash' not in node.getblockheader(node.getblockhash(0))
         assert 'nextblockhash' not in node.getblockheader(node.getbestblockhash())
+
+    def _test_getp2mrtripwireinfo(self):
+        self.log.info("Test getp2mrtripwireinfo on a chain without P2MR")
+        info = self.nodes[0].getp2mrtripwireinfo()
+        assert_equal(info["active"], False)
+        assert_equal(info["tripped"], False)
+        # A witness version 2 output with a 32-byte program.
+        assert_equal(info["scriptPubKey"][:4], "5220")
+        assert_equal(len(info["scriptPubKey"]), 68)
 
     def _test_getdifficulty(self):
         self.log.info("Test getdifficulty")

@@ -61,8 +61,8 @@ BOOST_AUTO_TEST_CASE(pubkey_validity)
     size_t on_curve{0};
     for (unsigned i = 0; i < 200; ++i) {
         std::vector<unsigned char> x(p521::PUBKEY_SIZE, 0);
-        x[65] = i;
-        x[10] = i * 7;
+        x[65] = static_cast<unsigned char>(i);
+        x[10] = static_cast<unsigned char>((i * 7) & 0xff);
         on_curve += p521::IsValidPubKey(x);
     }
     BOOST_CHECK_GT(on_curve, 60U);

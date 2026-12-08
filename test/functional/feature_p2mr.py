@@ -16,6 +16,7 @@ $TEST_DUMP_DIR/p2mr_script_vectors.json, the input of the p2mr_tests unit test.
 from collections import namedtuple
 import json
 import os
+import sys
 
 from test_framework.crypto import p521
 from test_framework.messages import (
@@ -60,7 +61,10 @@ from test_framework.script import (
     SIGHASH_NONE,
     SIGHASH_SINGLE,
 )
-from test_framework.test_framework import BitcoinTestFramework
+from test_framework.test_framework import (
+    BitcoinTestFramework,
+    SkipTest,
+)
 from test_framework.util import (
     assert_equal,
     assert_raises_rpc_error,
@@ -514,6 +518,12 @@ class P2MRTest(BitcoinTestFramework):
         funded = self.fund([self.tree.scriptPubKey] * len(cases))
         self.confirm()
         self.ecc_spends_left = [(case, outpoint, spent) for case, (outpoint, spent) in zip(cases, funded)]
+
+    def skip_test_if_missing_module(self):
+        # The SHRINCS reference implementation relies on int.to_bytes() defaults
+        # that Python 3.11 introduced.
+        if sys.version_info < (3, 11):
+            raise SkipTest("the SHRINCS signer needs Python 3.11 or later")
 
     def run_test(self):
         node = self.nodes[0]

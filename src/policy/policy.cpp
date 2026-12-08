@@ -320,12 +320,23 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
 
         // Check policy limits for P2MR spends:
         // - No annexes
+        // - MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE limit for stack item size in the ECC leaf version
         if (witnessversion == 2 && witnessprogram.size() == WITNESS_V2_P2MR_SIZE && !p2sh) {
             // P2MR spend (non-P2SH-wrapped, version 2, witness program size 32; see BIP 360)
-            const auto& stack{tx.vin[i].scriptWitness.stack};
+            std::span stack{tx.vin[i].scriptWitness.stack};
             if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
                 // Annexes are nonstandard as long as no semantics are defined for them.
                 return false;
+            }
+            if (stack.size() >= 2) {
+                const auto& control_block = SpanPopBack(stack);
+                SpanPopBack(stack); // Ignore script
+                if (control_block.empty()) return false; // Empty control block is invalid
+                if ((control_block[0] & TAPROOT_LEAF_MASK) == P2MR_LEAF_ECC) {
+                    for (const auto& item : stack) {
+                        if (item.size() > MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE) return false;
+                    }
+                }
             }
         }
 

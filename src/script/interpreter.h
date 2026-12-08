@@ -209,6 +209,7 @@ enum class SigVersion
     TAPROOT = 2,     //!< Witness v1 with 32-byte program, not BIP16 P2SH-wrapped, key path spending; see BIP 341
     TAPSCRIPT = 3,   //!< Witness v1 with 32-byte program, not BIP16 P2SH-wrapped, script path spending, leaf version 0xc0; see BIP 342
     P2MR_PQC = 4,    //!< Witness v2 with 32-byte program (P2MR), leaf version 0xc2: tapscript with SHRINCS and hybrid SHRINCS+P-521 public keys
+    P2MR_ECC = 5,    //!< Witness v2 with 32-byte program (P2MR), leaf version 0xc4: tapscript with P-521 public keys
 };
 
 struct ScriptExecutionData
@@ -277,6 +278,19 @@ inline constexpr uint8_t P2MR_PQC_KEY_HYBRID = 0x03;
 inline constexpr size_t P2MR_PQC_KEY_SHRINCS_SIZE = 1 + 48;
 inline constexpr size_t P2MR_PQC_KEY_HYBRID_SIZE = 1 + 48 + 66;
 inline constexpr unsigned int MAX_P2MR_PQC_SCRIPT_ELEMENT_SIZE = 6000;
+
+/**
+ * The ECC leaf version of P2MR. Its scripts follow the rules of BIP 342 tapscript, with
+ * Schnorr signatures over P-521 in place of BIP 340 ones: public keys are 66-byte x-only
+ * P-521 keys and signatures are 132 bytes, or 133 bytes with a hash type. Keys of any
+ * other size are unknown public key types, as in BIP 342.
+ *
+ * This leaf version has no post-quantum key types. It exists so that all spending with
+ * elliptic curve signatures alone can be disabled at once, should P-521 be at risk:
+ * outputs are expected to have a PQC leaf as well.
+ */
+inline constexpr uint8_t P2MR_LEAF_ECC = 0xc4;
+inline constexpr size_t P2MR_ECC_KEY_SIZE = 66;
 
 extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
 extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.

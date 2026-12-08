@@ -360,12 +360,13 @@ static_assert(P2MR_PQC_KEY_SHRINCS_SIZE == 1 + shrincs::PUBKEY_SIZE);
 static_assert(P2MR_PQC_KEY_HYBRID_SIZE == 1 + shrincs::PUBKEY_SIZE + p521::PUBKEY_SIZE);
 //! The largest signature, a hybrid one with its hash type byte, fits in a stack element.
 static_assert(p521::SIGNATURE_SIZE + shrincs::SIGNATURE_SIZE_MAX + 1 <= MAX_P2MR_PQC_SCRIPT_ELEMENT_SIZE);
+static_assert(P2MR_ECC_KEY_SIZE == p521::PUBKEY_SIZE);
 
 /** Whether scripts of this version follow the rules of BIP 342 tapscript, apart from
  *  those of their signature opcodes and limits listed with the version. */
 static bool IsTapscriptLike(SigVersion sigversion)
 {
-    return sigversion == SigVersion::TAPSCRIPT || sigversion == SigVersion::P2MR_PQC;
+    return sigversion == SigVersion::TAPSCRIPT || sigversion == SigVersion::P2MR_PQC || sigversion == SigVersion::P2MR_ECC;
 }
 
 /** The maximum size of a stack element, and of a push, in scripts of this version. */
@@ -384,6 +385,10 @@ enum class P2MRKeyType {
 static P2MRKeyType GetP2MRKeyType(SigVersion sigversion, const valtype& pubkey)
 {
     assert(!pubkey.empty());
+    if (sigversion == SigVersion::P2MR_ECC) {
+        // As in BIP 342, the size of a public key is its type.
+        return pubkey.size() == P2MR_ECC_KEY_SIZE ? P2MRKeyType::KNOWN : P2MRKeyType::UNKNOWN;
+    }
     assert(sigversion == SigVersion::P2MR_PQC);
     switch (pubkey[0]) {
     case P2MR_PQC_KEY_SHRINCS:
@@ -491,6 +496,7 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
     case SigVersion::TAPSCRIPT:
         return EvalChecksigTapscript(sig, pubkey, execdata, flags, checker, sigversion, serror, success);
     case SigVersion::P2MR_PQC:
+    case SigVersion::P2MR_ECC:
         return EvalChecksigP2MR(sig, pubkey, execdata, flags, checker, sigversion, serror, success);
     case SigVersion::TAPROOT:
         // Key path spending in Taproot has no script, so this is unreachable.
@@ -1598,6 +1604,11 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
         // key_version is the type of the public key, its first byte. The leaf version,
         // which tells these scripts from BIP 342 ones, is part of the tapleaf hash.
         break;
+    case SigVersion::P2MR_ECC:
+        ext_flag = 1;
+        // As in BIP 342, there is one version of public keys.
+        assert(key_version == 0);
+        break;
     default:
         assert(false);
     }
@@ -1865,9 +1876,27 @@ static bool IsShrincsSignatureSize(size_t size)
 template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckP2MRSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const
 {
-    assert(sigversion == SigVersion::P2MR_PQC);
     // The caller is responsible for the type and size of the public key, and for
     // treating empty signatures as invalid without calling this.
+    if (sigversion == SigVersion::P2MR_ECC) {
+        // The signatures of BIP 342, over P-521.
+        assert(pubkey.size() == P2MR_ECC_KEY_SIZE);
+        if (sig.size() != p521::SIGNATURE_SIZE && sig.size() != p521::SIGNATURE_SIZE + 1) return set_error(serror, SCRIPT_ERR_P2MR_SIG_SIZE);
+        uint8_t hashtype = SIGHASH_DEFAULT;
+        if (sig.size() == p521::SIGNATURE_SIZE + 1) {
+            hashtype = SpanPopBack(sig);
+            if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+        }
+        uint256 sighash;
+        if (!this->txdata) return HandleMissingData(m_mdb);
+        if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, sigversion, *this->txdata, m_mdb)) {
+            return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+        }
+        if (!VerifyP521SchnorrSignature(sig, pubkey, sighash)) return set_error(serror, SCRIPT_ERR_P521_SIG);
+        return true;
+    }
+
+    assert(sigversion == SigVersion::P2MR_PQC);
     assert(!pubkey.empty());
     const uint8_t key_type{pubkey[0]};
     const bool hybrid{key_type == P2MR_PQC_KEY_HYBRID};
@@ -2212,6 +2241,13 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
             execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
             execdata.m_validation_weight_left_init = true;
             return ExecuteWitnessScript(stack, exec_script, flags, SigVersion::P2MR_PQC, checker, execdata, serror);
+        }
+        if ((control[0] & TAPROOT_LEAF_MASK) == P2MR_LEAF_ECC) {
+            // Tapscript with P-521 public keys (leaf version 0xc4)
+            exec_script = CScript(script.begin(), script.end());
+            execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
+            execdata.m_validation_weight_left_init = true;
+            return ExecuteWitnessScript(stack, exec_script, flags, SigVersion::P2MR_ECC, checker, execdata, serror);
         }
         if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION) {
             return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);

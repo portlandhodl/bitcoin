@@ -131,6 +131,10 @@ inline constexpr script_verify_flags STANDARD_SCRIPT_VERIFY_FLAGS{MANDATORY_SCRI
                                                              SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE};
 
 /** For convenience, standard but not mandatory verify flags. */
+/** The maximum size in bytes of a standard witness stack item of a spend of the ECC leaf
+ *  version of P2MR: a P-521 Schnorr signature with a hash type. */
+static constexpr unsigned int MAX_STANDARD_P2MR_ECC_STACK_ITEM_SIZE{133};
+
 /**
  * Script verification flags of the Pay-to-Merkle-Root rules. They are consensus rules of
  * the networks that deploy P2MR, and are added to the standard flags there.

@@ -117,6 +117,14 @@ std::string ScriptErrorString(const ScriptError serror)
             return "The lowest bit of the first byte of a P2MR control block must be set";
         case SCRIPT_ERR_DISCOURAGE_P2MR_DEPTH_ZERO:
             return "P2MR script trees of a single leaf are reserved for soft-fork upgrades";
+        case SCRIPT_ERR_P2MR_PUBKEY_SIZE:
+            return "Public key of a known type has the wrong size";
+        case SCRIPT_ERR_P2MR_SIG_SIZE:
+            return "Invalid signature size for the type of the public key";
+        case SCRIPT_ERR_SHRINCS_SIG:
+            return "Invalid SHRINCS signature";
+        case SCRIPT_ERR_P521_SIG:
+            return "Invalid P-521 Schnorr signature";
         case SCRIPT_ERR_OP_CODESEPARATOR:
             return "Using OP_CODESEPARATOR in non-witness script";
         case SCRIPT_ERR_SIG_FINDANDDELETE:

@@ -5,9 +5,11 @@
 
 #include <script/interpreter.h>
 
+#include <crypto/p521.h>
 #include <crypto/ripemd160.h>
 #include <crypto/sha1.h>
 #include <crypto/sha256.h>
+#include <crypto/shrincs.h>
 #include <prevector.h>
 #include <pubkey.h>
 #include <script/script.h>
@@ -354,6 +356,87 @@ static bool EvalChecksigPreTapscript(const valtype& vchSig, const valtype& vchPu
     return true;
 }
 
+static_assert(P2MR_PQC_KEY_SHRINCS_SIZE == 1 + shrincs::PUBKEY_SIZE);
+static_assert(P2MR_PQC_KEY_HYBRID_SIZE == 1 + shrincs::PUBKEY_SIZE + p521::PUBKEY_SIZE);
+//! The largest signature, a hybrid one with its hash type byte, fits in a stack element.
+static_assert(p521::SIGNATURE_SIZE + shrincs::SIGNATURE_SIZE_MAX + 1 <= MAX_P2MR_PQC_SCRIPT_ELEMENT_SIZE);
+
+/** Whether scripts of this version follow the rules of BIP 342 tapscript, apart from
+ *  those of their signature opcodes and limits listed with the version. */
+static bool IsTapscriptLike(SigVersion sigversion)
+{
+    return sigversion == SigVersion::TAPSCRIPT || sigversion == SigVersion::P2MR_PQC;
+}
+
+/** The maximum size of a stack element, and of a push, in scripts of this version. */
+static unsigned int MaxScriptElementSize(SigVersion sigversion)
+{
+    return sigversion == SigVersion::P2MR_PQC ? MAX_P2MR_PQC_SCRIPT_ELEMENT_SIZE : MAX_SCRIPT_ELEMENT_SIZE;
+}
+
+enum class P2MRKeyType {
+    KNOWN,     //!< A public key of a defined type, with the size of that type.
+    MALFORMED, //!< A public key of a defined type, with another size.
+    UNKNOWN,   //!< A public key of a type that is reserved for soft-fork upgrades.
+};
+
+/** Classify a non-empty public key of a P2MR script leaf. */
+static P2MRKeyType GetP2MRKeyType(SigVersion sigversion, const valtype& pubkey)
+{
+    assert(!pubkey.empty());
+    assert(sigversion == SigVersion::P2MR_PQC);
+    switch (pubkey[0]) {
+    case P2MR_PQC_KEY_SHRINCS:
+        return pubkey.size() == P2MR_PQC_KEY_SHRINCS_SIZE ? P2MRKeyType::KNOWN : P2MRKeyType::MALFORMED;
+    case P2MR_PQC_KEY_HYBRID:
+        return pubkey.size() == P2MR_PQC_KEY_HYBRID_SIZE ? P2MRKeyType::KNOWN : P2MRKeyType::MALFORMED;
+    }
+    return P2MRKeyType::UNKNOWN;
+}
+
+static bool EvalChecksigP2MR(const valtype& sig, const valtype& pubkey, ScriptExecutionData& execdata, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror, bool& success)
+{
+    /*
+     *  The validation sequence is the one of EvalChecksigTapscript, and is consensus
+     *  critical in the same way. The differences are in the types of public keys, and in
+     *  that a public key of a known type with the wrong size fails the script, whether
+     *  or not the signature is empty.
+     */
+    success = !sig.empty();
+    if (success) {
+        // Implement the sigops/witnesssize ratio test.
+        // Passing with an upgradable public key version is also counted.
+        assert(execdata.m_validation_weight_left_init);
+        execdata.m_validation_weight_left -= VALIDATION_WEIGHT_PER_SIGOP_PASSED;
+        if (execdata.m_validation_weight_left < 0) {
+            return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
+        }
+    }
+    if (pubkey.empty()) {
+        return set_error(serror, SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY);
+    }
+    switch (GetP2MRKeyType(sigversion, pubkey)) {
+    case P2MRKeyType::KNOWN:
+        if (success && !checker.CheckP2MRSignature(sig, pubkey, sigversion, execdata, serror)) {
+            return false; // serror is set
+        }
+        return true;
+    case P2MRKeyType::MALFORMED:
+        return set_error(serror, SCRIPT_ERR_P2MR_PUBKEY_SIZE);
+    case P2MRKeyType::UNKNOWN:
+        /*
+         *  New public key type softforks should be defined before this case.
+         *  Generally, the new code should not do anything but failing the script execution. To avoid
+         *  consensus bugs, it should not modify any existing values (including `success`).
+         */
+        if ((flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE) != 0) {
+            return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
+        }
+        return true;
+    }
+    assert(false);
+}
+
 static bool EvalChecksigTapscript(const valtype& sig, const valtype& pubkey, ScriptExecutionData& execdata, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror, bool& success)
 {
     assert(sigversion == SigVersion::TAPSCRIPT);
@@ -407,6 +490,8 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
         return EvalChecksigPreTapscript(sig, pubkey, pbegincodehash, pend, flags, checker, sigversion, serror, success);
     case SigVersion::TAPSCRIPT:
         return EvalChecksigTapscript(sig, pubkey, execdata, flags, checker, sigversion, serror, success);
+    case SigVersion::P2MR_PQC:
+        return EvalChecksigP2MR(sig, pubkey, execdata, flags, checker, sigversion, serror, success);
     case SigVersion::TAPROOT:
         // Key path spending in Taproot has no script, so this is unreachable.
         break;
@@ -425,7 +510,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
     static const valtype vchTrue(1, 1);
 
     // sigversion cannot be TAPROOT here, as it admits no script execution.
-    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0 || sigversion == SigVersion::TAPSCRIPT);
+    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0 || IsTapscriptLike(sigversion));
 
     CScript::const_iterator pc = script.begin();
     CScript::const_iterator pend = script.end();
@@ -441,6 +526,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
     int nOpCount = 0;
     bool fRequireMinimal = (flags & SCRIPT_VERIFY_MINIMALDATA) != 0;
     uint32_t opcode_pos = 0;
+    const unsigned int max_element_size{MaxScriptElementSize(sigversion)};
     execdata.m_codeseparator_pos = 0xFFFFFFFFUL;
     execdata.m_codeseparator_pos_init = true;
 
@@ -454,7 +540,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
             //
             if (!script.GetOp(pc, opcode, vchPushValue))
                 return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
-            if (vchPushValue.size() > MAX_SCRIPT_ELEMENT_SIZE)
+            if (vchPushValue.size() > max_element_size)
                 return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
 
             if (sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0) {
@@ -621,7 +707,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                             return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
                         valtype& vch = stacktop(-1);
                         // Tapscript requires minimal IF/NOTIF inputs as a consensus rule.
-                        if (sigversion == SigVersion::TAPSCRIPT) {
+                        if (IsTapscriptLike(sigversion)) {
                             // The input argument to the OP_IF and OP_NOTIF opcodes must be either
                             // exactly 0 (the empty vector) or exactly 1 (the one-byte vector with value 1).
                             if (vch.size() > 1 || (vch.size() == 1 && vch[0] != 1)) {
@@ -1115,7 +1201,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                 case OP_CHECKMULTISIG:
                 case OP_CHECKMULTISIGVERIFY:
                 {
-                    if (sigversion == SigVersion::TAPSCRIPT) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG);
+                    if (IsTapscriptLike(sigversion)) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG);
 
                     // ([sig ...] num_of_signatures [pubkey ...] num_of_pubkeys -- bool)
 
@@ -1491,13 +1577,13 @@ static bool HandleMissingData(MissingDataBehavior mdb)
 }
 
 template<typename T>
-bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb)
+bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb, uint8_t key_version)
 {
-    uint8_t ext_flag, key_version;
+    uint8_t ext_flag;
     switch (sigversion) {
     case SigVersion::TAPROOT:
         ext_flag = 0;
-        // key_version is not used and left uninitialized.
+        // key_version is not used.
         break;
     case SigVersion::TAPSCRIPT:
         ext_flag = 1;
@@ -1505,7 +1591,12 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
         // 32-byte public keys in the tapscript signature opcode execution.
         // An upgradable public key version (with a size not 32-byte) may
         // request a different key_version with a new sigversion.
-        key_version = 0;
+        assert(key_version == 0);
+        break;
+    case SigVersion::P2MR_PQC:
+        ext_flag = 1;
+        // key_version is the type of the public key, its first byte. The leaf version,
+        // which tells these scripts from BIP 342 ones, is part of the tapleaf hash.
         break;
     default:
         assert(false);
@@ -1568,7 +1659,7 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
     }
 
     // Additional data for BIP 342 signatures
-    if (sigversion == SigVersion::TAPSCRIPT) {
+    if (ext_flag == 1) {
         assert(execdata.m_tapleaf_hash_init);
         ss << execdata.m_tapleaf_hash;
         ss << key_version;
@@ -1753,6 +1844,70 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
 }
 
 template <class T>
+bool GenericTransactionSignatureChecker<T>::VerifyShrincsSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, std::span<const unsigned char> msg) const
+{
+    // The context is empty: the signature message already commits to how it is used.
+    return shrincs::Verify(msg, sig, {}, pubkey);
+}
+
+template <class T>
+bool GenericTransactionSignatureChecker<T>::VerifyP521SchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash) const
+{
+    return p521::VerifySchnorr(sighash, sig, pubkey);
+}
+
+/** Whether a SHRINCS signature can have this size. */
+static bool IsShrincsSignatureSize(size_t size)
+{
+    return size == shrincs::STATELESS_SIGNATURE_SIZE || (size >= shrincs::STATEFUL_SIGNATURE_SIZE_MIN && size <= shrincs::STATEFUL_SIGNATURE_SIZE_MAX);
+}
+
+template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckP2MRSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const
+{
+    assert(sigversion == SigVersion::P2MR_PQC);
+    // The caller is responsible for the type and size of the public key, and for
+    // treating empty signatures as invalid without calling this.
+    assert(!pubkey.empty());
+    const uint8_t key_type{pubkey[0]};
+    const bool hybrid{key_type == P2MR_PQC_KEY_HYBRID};
+    assert(hybrid ? pubkey.size() == P2MR_PQC_KEY_HYBRID_SIZE : (key_type == P2MR_PQC_KEY_SHRINCS && pubkey.size() == P2MR_PQC_KEY_SHRINCS_SIZE));
+
+    // The last byte is the hash type. It is not optional, as signatures vary in size.
+    if (sig.empty()) return set_error(serror, SCRIPT_ERR_P2MR_SIG_SIZE);
+    const uint8_t hashtype{SpanPopBack(sig)};
+    if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+    const size_t p521_sig_size{hybrid ? p521::SIGNATURE_SIZE : 0};
+    if (sig.size() < p521_sig_size || !IsShrincsSignatureSize(sig.size() - p521_sig_size)) {
+        return set_error(serror, SCRIPT_ERR_P2MR_SIG_SIZE);
+    }
+
+    uint256 sighash;
+    if (!this->txdata) return HandleMissingData(m_mdb);
+    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, sigversion, *this->txdata, m_mdb, key_type)) {
+        return set_error(serror, SCRIPT_ERR_SCHNORR_SIG_HASHTYPE);
+    }
+
+    const auto shrincs_pubkey{pubkey.subspan(1, shrincs::PUBKEY_SIZE)};
+    if (!hybrid) {
+        if (!VerifyShrincsSignature(sig, shrincs_pubkey, sighash)) return set_error(serror, SCRIPT_ERR_SHRINCS_SIG);
+        return true;
+    }
+
+    // A hybrid signature is valid if both of its signatures are. The SHRINCS
+    // signature also signs the P-521 one, so that nobody can replace the P-521
+    // signature of a transaction without the SHRINCS key, even if P-521 is broken.
+    const auto p521_pubkey{pubkey.subspan(1 + shrincs::PUBKEY_SIZE)};
+    const auto p521_sig{sig.first(p521::SIGNATURE_SIZE)};
+    const auto shrincs_sig{sig.subspan(p521::SIGNATURE_SIZE)};
+    if (!VerifyP521SchnorrSignature(p521_sig, p521_pubkey, sighash)) return set_error(serror, SCRIPT_ERR_P521_SIG);
+    std::vector<unsigned char> shrincs_msg{sighash.begin(), sighash.end()};
+    shrincs_msg.insert(shrincs_msg.end(), p521_sig.begin(), p521_sig.end());
+    if (!VerifyShrincsSignature(shrincs_sig, shrincs_pubkey, shrincs_msg)) return set_error(serror, SCRIPT_ERR_SHRINCS_SIG);
+    return true;
+}
+
+template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
 {
     // There are two kinds of nLockTime: lock-by-blockheight
@@ -1844,7 +1999,7 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
 {
     std::vector<valtype> stack{stack_span.begin(), stack_span.end()};
 
-    if (sigversion == SigVersion::TAPSCRIPT) {
+    if (IsTapscriptLike(sigversion)) {
         // OP_SUCCESSx processing overrides everything, including stack element size limits
         CScript::const_iterator pc = exec_script.begin();
         while (pc < exec_script.end()) {
@@ -1867,8 +2022,9 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
     }
 
     // Disallow stack item size > MAX_SCRIPT_ELEMENT_SIZE in witness stack
+    // (MAX_P2MR_PQC_SCRIPT_ELEMENT_SIZE in the PQC leaf version of P2MR)
     for (const valtype& elem : stack) {
-        if (elem.size() > MAX_SCRIPT_ELEMENT_SIZE) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+        if (elem.size() > MaxScriptElementSize(sigversion)) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
     }
 
     // Run the script interpreter.
@@ -2050,7 +2206,13 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
             }
             return set_success(serror);
         }
-        // No leaf version is defined yet.
+        if ((control[0] & TAPROOT_LEAF_MASK) == P2MR_LEAF_PQC) {
+            // Tapscript with post-quantum public keys (leaf version 0xc2)
+            exec_script = CScript(script.begin(), script.end());
+            execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
+            execdata.m_validation_weight_left_init = true;
+            return ExecuteWitnessScript(stack, exec_script, flags, SigVersion::P2MR_PQC, checker, execdata, serror);
+        }
         if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION) {
             return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);
         }

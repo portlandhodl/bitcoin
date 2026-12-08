@@ -5,6 +5,7 @@
 
 #include <script/sigcache.h>
 
+#include <crypto/common.h>
 #include <crypto/sha256.h>
 #include <pubkey.h>
 #include <random.h>
@@ -30,6 +31,12 @@ SignatureCache::SignatureCache(const size_t max_size_bytes)
     m_salted_hasher_ecdsa.Write(PADDING_ECDSA, 32);
     m_salted_hasher_schnorr.Write(nonce.begin(), 32);
     m_salted_hasher_schnorr.Write(PADDING_SCHNORR, 32);
+    static constexpr unsigned char PADDING_SHRINCS[32] = {'Q'};
+    static constexpr unsigned char PADDING_P521[32] = {'P'};
+    m_salted_hasher_shrincs.Write(nonce.begin(), 32);
+    m_salted_hasher_shrincs.Write(PADDING_SHRINCS, 32);
+    m_salted_hasher_p521.Write(nonce.begin(), 32);
+    m_salted_hasher_p521.Write(PADDING_P521, 32);
 
     const auto [num_elems, approx_size_bytes] = setValid.setup_bytes(max_size_bytes);
     LogInfo("Using %zu MiB out of %zu MiB requested for signature cache, able to store %zu elements",
@@ -45,6 +52,21 @@ void SignatureCache::ComputeEntryECDSA(uint256& entry, const uint256& hash, cons
 void SignatureCache::ComputeEntrySchnorr(uint256& entry, const uint256& hash, std::span<const unsigned char> sig, const XOnlyPubKey& pubkey) const
 {
     CSHA256 hasher = m_salted_hasher_schnorr;
+    hasher.Write(hash.begin(), 32).Write(pubkey.data(), pubkey.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
+}
+
+void SignatureCache::ComputeEntryShrincs(uint256& entry, std::span<const unsigned char> msg, std::span<const unsigned char> sig, std::span<const unsigned char> pubkey) const
+{
+    // The public key has a fixed size. The message does not, so its size comes first.
+    CSHA256 hasher = m_salted_hasher_shrincs;
+    unsigned char msg_size[8];
+    WriteLE64(msg_size, msg.size());
+    hasher.Write(pubkey.data(), pubkey.size()).Write(msg_size, sizeof(msg_size)).Write(msg.data(), msg.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
+}
+
+void SignatureCache::ComputeEntryP521(uint256& entry, const uint256& hash, std::span<const unsigned char> sig, std::span<const unsigned char> pubkey) const
+{
+    CSHA256 hasher = m_salted_hasher_p521;
     hasher.Write(hash.begin(), 32).Write(pubkey.data(), pubkey.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
 }
 
@@ -79,6 +101,26 @@ bool CachingTransactionSignatureChecker::VerifySchnorrSignature(std::span<const 
     m_signature_cache.ComputeEntrySchnorr(entry, sighash, sig, pubkey);
     if (m_signature_cache.Get(entry, !store)) return true;
     if (!TransactionSignatureChecker::VerifySchnorrSignature(sig, pubkey, sighash)) return false;
+    if (store) m_signature_cache.Set(entry);
+    return true;
+}
+
+bool CachingTransactionSignatureChecker::VerifyShrincsSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, std::span<const unsigned char> msg) const
+{
+    uint256 entry;
+    m_signature_cache.ComputeEntryShrincs(entry, msg, sig, pubkey);
+    if (m_signature_cache.Get(entry, !store)) return true;
+    if (!TransactionSignatureChecker::VerifyShrincsSignature(sig, pubkey, msg)) return false;
+    if (store) m_signature_cache.Set(entry);
+    return true;
+}
+
+bool CachingTransactionSignatureChecker::VerifyP521SchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash) const
+{
+    uint256 entry;
+    m_signature_cache.ComputeEntryP521(entry, sighash, sig, pubkey);
+    if (m_signature_cache.Get(entry, !store)) return true;
+    if (!TransactionSignatureChecker::VerifyP521SchnorrSignature(sig, pubkey, sighash)) return false;
     if (store) m_signature_cache.Set(entry);
     return true;
 }

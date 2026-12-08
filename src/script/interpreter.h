@@ -208,6 +208,7 @@ enum class SigVersion
     WITNESS_V0 = 1,  //!< Witness v0 (P2WPKH and P2WSH); see BIP 141
     TAPROOT = 2,     //!< Witness v1 with 32-byte program, not BIP16 P2SH-wrapped, key path spending; see BIP 341
     TAPSCRIPT = 3,   //!< Witness v1 with 32-byte program, not BIP16 P2SH-wrapped, script path spending, leaf version 0xc0; see BIP 342
+    P2MR_PQC = 4,    //!< Witness v2 with 32-byte program (P2MR), leaf version 0xc2: tapscript with SHRINCS and hybrid SHRINCS+P-521 public keys
 };
 
 struct ScriptExecutionData
@@ -255,6 +256,28 @@ inline constexpr size_t TAPROOT_CONTROL_MAX_SIZE = TAPROOT_CONTROL_BASE_SIZE + T
 inline constexpr size_t P2MR_CONTROL_BASE_SIZE = 1;
 inline constexpr size_t P2MR_CONTROL_MAX_SIZE = P2MR_CONTROL_BASE_SIZE + TAPROOT_CONTROL_NODE_SIZE * TAPROOT_CONTROL_MAX_NODE_COUNT;
 
+/**
+ * The PQC leaf version of P2MR. Its scripts follow the rules of BIP 342 tapscript, with
+ * these changes:
+ *  - The first byte of a public key is its type. A P2MR_PQC_KEY_SHRINCS key is followed by
+ *    a 48-byte SHRINCS public key. A P2MR_PQC_KEY_HYBRID key is followed by a 48-byte
+ *    SHRINCS public key and a 66-byte x-only P-521 public key, and needs a signature of
+ *    both. Keys of these types with any other size fail the script. Other types are
+ *    unknown public key types, as in BIP 342.
+ *  - A signature ends in a hash type byte, which is not optional and not SIGHASH_DEFAULT.
+ *    The signature message is the one of BIP 342, with the type of the public key as
+ *    key_version. A SHRINCS signature signs it with an empty context.
+ *  - A hybrid signature is a P-521 Schnorr signature of the signature message, followed by
+ *    a SHRINCS signature of the signature message concatenated with that P-521 signature.
+ *  - Stack elements and pushes can be up to MAX_P2MR_PQC_SCRIPT_ELEMENT_SIZE bytes.
+ */
+inline constexpr uint8_t P2MR_LEAF_PQC = 0xc2;
+inline constexpr uint8_t P2MR_PQC_KEY_SHRINCS = 0x01;
+inline constexpr uint8_t P2MR_PQC_KEY_HYBRID = 0x03;
+inline constexpr size_t P2MR_PQC_KEY_SHRINCS_SIZE = 1 + 48;
+inline constexpr size_t P2MR_PQC_KEY_HYBRID_SIZE = 1 + 48 + 66;
+inline constexpr unsigned int MAX_P2MR_PQC_SCRIPT_ELEMENT_SIZE = 6000;
+
 extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
 extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.
 extern const HashWriter HASHER_TAPBRANCH;  //!< Hasher with tag "TapBranch" pre-fed to it.
@@ -294,6 +317,13 @@ public:
         return false;
     }
 
+    /** Check a non-empty signature of a P2MR script leaf, under a public key whose type
+     *  and size the caller has checked. */
+    virtual bool CheckP2MRSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
+    {
+        return false;
+    }
+
     virtual bool CheckLockTime(const CScriptNum& nLockTime) const
     {
          return false;
@@ -316,8 +346,10 @@ enum class MissingDataBehavior
     FAIL,         //!< Just act as if the signature was invalid
 };
 
+/** Compute the signature message of BIP 341, with the extension of BIP 342 for scripts.
+ *  key_version is part of that extension: it is zero in BIP 342 tapscript. */
 template<typename T>
-bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb);
+bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, const T& tx_to, uint32_t in_pos, uint8_t hash_type, SigVersion sigversion, const PrecomputedTransactionData& cache, MissingDataBehavior mdb, uint8_t key_version = 0);
 
 template <class T>
 class GenericTransactionSignatureChecker : public BaseSignatureChecker
@@ -333,12 +365,15 @@ private:
 protected:
     virtual bool VerifyECDSASignature(const std::vector<unsigned char>& vchSig, const CPubKey& vchPubKey, const uint256& sighash) const;
     virtual bool VerifySchnorrSignature(std::span<const unsigned char> sig, const XOnlyPubKey& pubkey, const uint256& sighash) const;
+    virtual bool VerifyShrincsSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, std::span<const unsigned char> msg) const;
+    virtual bool VerifyP521SchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, const uint256& sighash) const;
 
 public:
     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(nullptr) {}
     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, const PrecomputedTransactionData& txdataIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(&txdataIn) {}
     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+    bool CheckP2MRSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckLockTime(const CScriptNum& nLockTime) const override;
     bool CheckSequence(const CScriptNum& nSequence) const override;
 };
@@ -362,6 +397,11 @@ public:
     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
     {
         return m_checker.CheckSchnorrSignature(sig, pubkey, sigversion, execdata, serror);
+    }
+
+    bool CheckP2MRSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
+    {
+        return m_checker.CheckP2MRSignature(sig, pubkey, sigversion, execdata, serror);
     }
 
     bool CheckLockTime(const CScriptNum& nLockTime) const override

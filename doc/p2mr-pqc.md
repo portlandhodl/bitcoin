@@ -252,8 +252,8 @@ over secp256k1.
   of CPU to check, spread over the script threads; this was not measured. SHRINCS takes about 0.1 ms (stateful) to 0.6 ms
   (stateless) with the portable SHA-256, less with SHA-NI. The validation weight
   rule does not account for the difference.
-- The P-521 code needs a compiler with `unsigned __int128` (GCC or Clang on a
-  64-bit target).
+- Without `unsigned __int128` (32-bit targets, MSVC) the P-521 code falls back
+  to a portable 128-bit type and is slower still.
 - Once the Tripwire is tripped, `gettxoutsetinfo` counts its marker coin, and the
   coinstats index, which does not, disagrees with it by that one coin.
 - The fuzz targets and benchmarks do not cover the new code.

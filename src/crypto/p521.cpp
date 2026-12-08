@@ -13,16 +13,59 @@
 #include <optional>
 #include <string_view>
 
-#ifndef __SIZEOF_INT128__
-#error "The P-521 implementation needs a compiler with a 128-bit integer type"
-#endif
 
 namespace p521 {
 namespace {
 
 using Bytes = std::span<const unsigned char>;
 using Element = std::array<unsigned char, ELEMENT_SIZE>;
+
+#ifdef __SIZEOF_INT128__
 __extension__ typedef unsigned __int128 uint128_t;
+#else
+/**
+ * The few operations the field arithmetic needs from a 128-bit unsigned
+ * integer, for compilers that have none (32-bit targets and MSVC).
+ */
+class uint128_t
+{
+    uint64_t m_lo{0};
+    uint64_t m_hi{0};
+
+    constexpr uint128_t(uint64_t lo, uint64_t hi) : m_lo{lo}, m_hi{hi} {}
+
+public:
+    constexpr uint128_t() = default;
+    constexpr explicit uint128_t(uint64_t lo) : m_lo{lo} {}
+
+    constexpr explicit operator uint64_t() const { return m_lo; }
+
+    /** The full product of two 64-bit integers. The high half of a must be zero. */
+    friend constexpr uint128_t operator*(const uint128_t& a, uint64_t b)
+    {
+        const uint64_t a0{a.m_lo & 0xffffffff}, a1{a.m_lo >> 32};
+        const uint64_t b0{b & 0xffffffff}, b1{b >> 32};
+        const uint64_t p00{a0 * b0}, p01{a0 * b1}, p10{a1 * b0}, p11{a1 * b1};
+        // Below 3 * 2^32, so it does not overflow.
+        const uint64_t mid{(p00 >> 32) + (p01 & 0xffffffff) + (p10 & 0xffffffff)};
+        return {(mid << 32) | (p00 & 0xffffffff), p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32)};
+    }
+
+    friend constexpr uint128_t operator+(const uint128_t& a, const uint128_t& b)
+    {
+        const uint64_t lo{a.m_lo + b.m_lo};
+        return {lo, a.m_hi + b.m_hi + (lo < a.m_lo ? 1 : 0)};
+    }
+
+    constexpr uint128_t& operator+=(const uint128_t& b) { return *this = *this + b; }
+
+    /** Shift right by 0 < n < 64 bits. */
+    friend constexpr uint128_t operator>>(const uint128_t& a, unsigned n)
+    {
+        return {(a.m_lo >> n) | (a.m_hi << (64 - n)), a.m_hi >> n};
+    }
+};
+#endif
 
 constexpr unsigned BITS{521};
 constexpr unsigned LIMBS{9};
@@ -159,7 +202,8 @@ Fe Reduce(uint128_t c0, uint128_t c1, uint128_t c2, uint128_t c3, uint128_t c4, 
     r.v[7] = static_cast<uint64_t>(c7) & LIMB_MASK;
     r.v[8] = static_cast<uint64_t>(c8) & LIMB_MASK;
     // The carry out of the top limb is below 2^68. It wraps around with a factor 2.
-    const uint128_t carry{2 * (c8 >> LIMB_BITS) + r.v[0]};
+    const uint128_t top{c8 >> LIMB_BITS};
+    const uint128_t carry{top + top + uint128_t{r.v[0]}};
     r.v[0] = static_cast<uint64_t>(carry) & LIMB_MASK;
     r.v[1] += static_cast<uint64_t>(carry >> LIMB_BITS);
     return r;
